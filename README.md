@@ -1,0 +1,28 @@
+# NRF54LM20-DK / RAB3-Radar
+
+This project enables to demonstrate how to use a BGT60TR13C radar sensor from Infineon with a nRF54LM20-DK from Nordic.
+
+## Required hardware
+
+- [nRF54LM20-DK](https://www.rutronik24.fr/produit/nordic/nrf54lm20dk/30901665.html)
+- [RAB3-Radar](https://www.rutronik24.fr/produit/rutronik/rab3radar/23169671.html)
+- RAB_nRF54 Adapter board
+
+<img src="pictures/hardware.png" style="zoom:100%;" />
+
+## How to use this project
+
+You need Visual Studio Code with nRF Connect plug-in installed.
+
+- Clone the project
+- Open the directory in Visual Studio Code
+- Click on the nRF Connect plug-in icon in Visual Studio Code
+<img src="pictures/nrf_connect.png" style="zoom:100%;" />
+- Make sure you are using **SDK v3.3.0** and **Toolchain v3.3.0**.
+- Enter the needed information and click on "Generate and Build"
+<img src="pictures/build_configuration.png" style="zoom:100%;" />
+- Click on Flash
+- Open VCOM1 and you should see something in the Terminal
+
+## Some screenshots from the iOS App
+<img src="pictures/radar_values.jpg" style="zoom:100%;" />
