@@ -3,7 +3,7 @@
 *
 * Description: Main task enabling to handle the RAB3 Radar board and the BLE communication.
 *
-*  Company: Rutronik Elektronische Bauelemente GmbH
+* Company: Rutronik Elektronische Bauelemente GmbH
 *
 * Rutronik Elektronische Bauelemente GmbH Disclaimer: The evaluation board
 * including the software is for testing purposes only and,
@@ -561,10 +561,9 @@ static struct bt_conn_cb conn_callbacks = {
 
 int main(void)
 {
-	printk("BGT60TR13C demo with BLE v1.0 – 0.1 s frame\n");
-
 	int ret;
-	// bool led_state = true;
+	
+	printk("BGT60TR13C demo with BLE v1.0 – 0.1 s frame\n");
 
 	if (!gpio_is_ready_dt(&led_presence)) {
 		return 0;

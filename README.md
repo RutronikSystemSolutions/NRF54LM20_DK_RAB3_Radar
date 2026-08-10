@@ -17,12 +17,22 @@ You need Visual Studio Code with nRF Connect plug-in installed.
 - Clone the project
 - Open the directory in Visual Studio Code
 - Click on the nRF Connect plug-in icon in Visual Studio Code
+
 <img src="pictures/nrf_connect.png" style="zoom:100%;" />
 - Make sure you are using **SDK v3.3.0** and **Toolchain v3.3.0**.
 - Enter the needed information and click on "Generate and Build"
+
 <img src="pictures/build_configuration.png" style="zoom:100%;" />
 - Click on Flash
 - Open VCOM1 and you should see something in the Terminal
+
+</br></br>
+
+You will also need to change the configuration of the board using "nRF Connect for Desktop" (use the internal tool "Board Configurator").
+
+Make sure the parameters marked in red are correctly set:
+
+<img src="pictures/board_configuration.png" style="zoom:100%;" />
 
 ## Some screenshots from the iOS App
 <img src="pictures/radar_values.jpg" style="zoom:100%;" />
