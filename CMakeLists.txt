@@ -13,6 +13,7 @@ target_sources(app PRIVATE src/bgt60tr13c/gpio_bgt60tr13c.c)
 target_sources(app PRIVATE src/algo/presence_detection/src/doppler_fft.c)
 target_sources(app PRIVATE src/algo/presence_detection/src/presence_detection.c)
 target_sources(app PRIVATE src/algo/presence_detection/src/range_fft.c)
+target_sources(app PRIVATE src/algo/presence_detection/src/location_filter.c)
 
 target_sources(app PRIVATE src/algo/sensor_dsp/src/ifx_angle_dbf_f32.c)
 target_sources(app PRIVATE src/algo/sensor_dsp/src/ifx_angle_monopulse_f32.c)

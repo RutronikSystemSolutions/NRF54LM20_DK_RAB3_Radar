@@ -25,10 +25,10 @@
 #include "bgt60tr13c/bgt60tr13c_registers.h"
 
 #include "algo/presence_detection/include/presence_detection.h"
+#include "algo/presence_detection/include/location_filter.h"
 
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/conn.h>
-
 
 #include <zephyr/bluetooth/hci.h>
 #include <zephyr/bluetooth/uuid.h>
@@ -36,7 +36,6 @@
 
 #include <math.h>
 #include <string.h>
-
 
 #define RDK3_SENSOR_RADAR_BIT          (1U << RDK3_SENSOR_RADAR_PRESENCE)  /* 0x200 */
 
@@ -63,7 +62,6 @@ static ssize_t write_char(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 static void mylbsbc_ccc_mysensor_cfg_changed(const struct bt_gatt_attr *attr, uint16_t value)
 {
 	notify_mysensor_enabled = (value == BT_GATT_CCC_NOTIFY);
-	printk("Notify enabled: %d \n", (int)notify_mysensor_enabled);
 }
 
 BT_GATT_SERVICE_DEFINE(my_lbs_svc, BT_GATT_PRIMARY_SERVICE(BT_UUID_SERVICE),
@@ -85,8 +83,7 @@ static ssize_t write_char(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 	}
 
 	uint8_t cmd = *((const uint8_t *)buf);
-	printk("CMD is: %d\n", cmd);
-
+	
 	if (cmd == 0) {
     	uint32_t sensors = (1U << 3);
 		bt_gatt_notify(conn, &my_lbs_svc.attrs[2], &sensors, sizeof(sensors));
@@ -161,8 +158,8 @@ static void notify_radar_presence(uint32_t timestamp,
 /* scheduling priority used by each thread */
 #define PRIORITY 7
 
-K_THREAD_STACK_DEFINE(task1_stack_area, STACKSIZE);
-static struct k_thread task1_data;
+K_THREAD_STACK_DEFINE(radar_stack_area, STACKSIZE);
+static struct k_thread radar_task_thread;
 
 /* ~24 KiB raw FIFO + ~32 KiB ADC samples — must not live on task stack */
 static uint8_t samples_array[(NUM_SAMPLES_PER_FRAME * 12) / 8];
@@ -177,22 +174,8 @@ static void irq_handler(void *param) {
 /* 1000 msec = 1 sec */
 #define SLEEP_TIME_MS   1000
 
-/* The devicetree node identifier for the "led0" alias. */
-#define LED0_NODE DT_ALIAS(led0)
-#define LED1_NODE DT_ALIAS(led1)
-
-/*
- * A build error on this line means your board is unsupported.
- * See the sample documentation for information on how to fix this.
- */
-static const struct gpio_dt_spec led_presence = GPIO_DT_SPEC_GET(LED0_NODE, gpios);
-static const struct gpio_dt_spec led_ble_connection = GPIO_DT_SPEC_GET(LED1_NODE, gpios);
-
-static const struct gpio_dt_spec bgt_irq =
-	GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), bgt_irq_gpios);
-
 #define SPI_OP SPI_OP_MODE_MASTER | SPI_WORD_SET(8)
-const struct spi_dt_spec bgt_dev = SPI_DT_SPEC_GET(DT_NODELABEL(bgt), SPI_OP);
+const struct spi_dt_spec spi_bgt_dev = SPI_DT_SPEC_GET(DT_NODELABEL(bgt), SPI_OP);
 
 xensiv_bgt60trxx_t bgt60trxx_sensor;
 
@@ -221,150 +204,18 @@ static void bgt60tr13c_extract_adc_values(const uint8_t* raw_readout, uint16_t* 
 	}
 }
 
-static uint32_t app_timestamp = 0;
-
-/* ----------------------------------------------------------------------------
- * Distance filter settings
- * --------------------------------------------------------------------------*/
-static bool distance_filter_initialized = false;
-static float filtered_distance = 0.0f;
-static const float distance_filter_alpha = 0.25f;
-static const float distance_jump_threshold = 1.5f;
-static const float weak_magnitude_threshold = 15.0f;
-
-static void reset_distance_filter(void)
-{
-	distance_filter_initialized = false;
-	filtered_distance = 0.0f;
-}
-
-/* ----------------------------------------------------------------------------
- * Heartbeat timing
- * --------------------------------------------------------------------------*/
-static uint32_t last_heartbeat_time_ms = 0;
-static const uint32_t heartbeat_interval_ms = 100; /* match 100 ms frame period */
-static bool frame_had_detection = false;
-
-/* ----------------------------------------------------------------------------
- * presence_detection listener callback
- * --------------------------------------------------------------------------*/
-void presence_detection_listener(float magnitude, float distance, float angle)
-{
-    uint32_t timestamp = k_uptime_get_32();
-
-    frame_had_detection    = true;
-    app_timestamp          = timestamp;
-    last_heartbeat_time_ms = timestamp;
-
-    gpio_pin_toggle_dt(&led_presence);
-
-    printk("PD listener: mag=%f distance=%f angle=%f\n",
-           (double)magnitude, (double)distance, (double)angle);
-
-    // Output values of the algorithm
-    notify_radar_presence(timestamp,
-                          0.0f,
-                          RDK3_RADAR_TYPE_INFORMATION,
-                          magnitude,
-                          0.0f,
-                          1.0f,
-                          1.0f);
-
-    /* Outlier suppression before EMA filter */
-    if (distance_filter_initialized)
-    {
-        float jump = fabsf(distance - filtered_distance);
-        if ((jump > distance_jump_threshold) &&
-            (magnitude < weak_magnitude_threshold))
-        {
-            printk("Distance outlier ignored: raw=%f filtered=%f mag=%f\n",
-                   (double)distance, (double)filtered_distance, (double)magnitude);
-            distance = filtered_distance;
-        }
-    }
-
-    /* EMA distance filter */
-    if (!distance_filter_initialized)
-    {
-        filtered_distance = distance;
-        distance_filter_initialized = true;
-    }
-    else
-    {
-        filtered_distance = (distance_filter_alpha * distance) +
-                            ((1.0f - distance_filter_alpha) * filtered_distance);
-    }
-
-    /* Position aus gefilterter Distance + Angle berechnen */
-    float x = filtered_distance * cosf(angle);
-    float y = filtered_distance * sinf(angle);
-
-    /* Oberes Diagramm */
-    notify_radar_presence(timestamp,
-                          filtered_distance,
-                          RDK3_RADAR_TYPE_POSITION,
-                          magnitude,
-                          filtered_distance,
-                          x,
-                          y);
-}
-
-/* ----------------------------------------------------------------------------
- * send_no_detection_sync_frame
- *
- * Called when a radar frame had no detection.
- * • lower graph: Type 3 keeps PresenceValues time axis running
- * • upper graph: Type 4 with NaN distance advances DetectedValues without a point
- * --------------------------------------------------------------------------*/
-static void send_no_detection_sync_frame(void)
-{
-	uint32_t now = k_uptime_get_32();
-
-	if ((now - last_heartbeat_time_ms) < heartbeat_interval_ms) {
-		return;
-	}
-
-	app_timestamp = now;
-	last_heartbeat_time_ms = now;
-	reset_distance_filter();
-
-	notify_radar_presence(now,
-	                      0.0f,
-	                      RDK3_RADAR_TYPE_INFORMATION,
-	                      0.0f,
-	                      0.0f,
-	                      1.0f,
-	                      1.0f);
-
-	notify_radar_presence(now,
-	                      NAN,
-	                      RDK3_RADAR_TYPE_POSITION,
-	                      0.0f,
-	                      0.0f,
-	                      NAN,
-	                      NAN);
-}
-
-static size_t allocated_size = 0;
-
-void* custom_malloc(size_t size)
-{
-	allocated_size += size;
-	printf("custom_malloc: %d\r\n", size);
-	printf("custom_malloc total size: %d\r\n", allocated_size);
-	return malloc(size);
-}
-
-void custom_free(void* ptr)
-{
-	printf("custom_free\r\n");
-	free(ptr);
-}
-
-void task1(void *a, void *b, void *c)
+void radar_task(void *a, void *b, void *c)
 {
 	presence_detection_param_t params = {};
     radar_configuration_t radar_configuration = {};
+	location_filter_configuration_t location_filter_configuration = {};
+	location_filter_t location_filter = {};
+
+	location_filter_configuration.confidence_counter = 3;
+	location_filter_configuration.confidence_distance = 0.5;
+	location_filter_configuration.accepted_zero_counter = 2;
+
+	location_filter_init(&location_filter, &location_filter_configuration);
 
     radar_configuration.antenna_count = XENSIV_BGT60TRXX_CONF_NUM_RX_ANTENNAS;
     radar_configuration.chirps_per_frame =
@@ -379,16 +230,12 @@ void task1(void *a, void *b, void *c)
     params.bin_start = 0;
     params.bin_end = 0;
 
-    presence_detection_set_malloc_free(custom_malloc, custom_free);
-    presence_detection_set_listener(presence_detection_listener);
-
-    if (0 != presence_detection_init(radar_configuration, params)) 
+    presence_detection_set_malloc_free(malloc, free);
+    if (presence_detection_init(radar_configuration, params) != 0) 
 	{
         printk("Presence detection init failed\n");
 		return;
     }
-
-	printk("Presence detection intialized\n");
 
 	while(1)
 	{
@@ -397,17 +244,7 @@ void task1(void *a, void *b, void *c)
 			int32_t retval = xensiv_bgt60trxx_get_fifo_data(&bgt60trxx_sensor, (uint16_t*)samples_array, NUM_SAMPLES_PER_FRAME);
 			if (retval != 0)
 			{
-				reset_distance_filter();
-
-				printk("xensiv_bgt60trxx_get_fifo_data: %d \n", retval);
-				printk("GSR0 was: %d \n", xensiv_bgt60trxx_get_last_gsr0());
-
-				uint32_t fifo_status = 0;
-				retval = xensiv_bgt60trxx_get_fifo_status(&bgt60trxx_sensor, &fifo_status);
-
-				printk("xensiv_bgt60trxx_get_fifo_status = %d (retval = %d) \n", fifo_status, retval);
-				
-				// Restart frame generation
+				printk("xensiv_bgt60trxx_get_fifo_data error - restarting frame generation\n");
 				xensiv_bgt60trxx_start_frame(&bgt60trxx_sensor, false);
 				k_msleep(10);
 				xensiv_bgt60trxx_start_frame(&bgt60trxx_sensor, true);
@@ -418,39 +255,64 @@ void task1(void *a, void *b, void *c)
 				bgt60tr13c_extract_adc_values(samples_array, calculated_data, NUM_SAMPLES_PER_FRAME);
 
 				// Feed algorithm
-				presence_detection_feed(calculated_data);
+				presence_detection_out_t results;
+				presence_detection_feed(calculated_data, &results);
 
-				if (!frame_had_detection) {
-					send_no_detection_sync_frame();
+				// Generate
+				uint32_t timestamp = k_uptime_get_32();
+				
+				// Output values of the algorithm (macro / micro motion)
+    			notify_radar_presence(timestamp,
+					results.range,
+					RDK3_RADAR_TYPE_INFORMATION,
+					results.amplitude,
+					0.0f,
+					1.0f,
+					1.0f);
+
+				float range = NAN;
+				float amplitude = 0.0f;
+				float azimuth = 0.0f;
+				float x = NAN;
+				float y = NAN;
+
+				if (results.amplitude < 1.f)
+				{
+					// Amplitude too small - let empty
+					location_filter_feed(&location_filter, 0, 0);
 				}
-				frame_had_detection = false;
+				else 
+				{
+					// Compute position
+					float cx = results.range * cosf(results.azimuth);
+					float cy = results.range * sinf(results.azimuth);
 
-				memset(samples_array, 0, sizeof(samples_array));
-				memset(calculated_data, 0, sizeof(calculated_data));
+					// Put through location filter
+					if (location_filter_feed(&location_filter, cx, cy) == 0)
+					{
+						range = results.range;
+						x = cx;
+						y = cy;
+						amplitude = results.amplitude;
+						azimuth = results.azimuth;
+					}
+				}
+
+				notify_radar_presence(timestamp,
+					range,
+					RDK3_RADAR_TYPE_POSITION,
+					amplitude,
+					azimuth,
+					x,
+					y);
 			}
 		}
 		else
 		{
-			reset_distance_filter();
-
-			int irq_state = gpio_pin_get_dt(&bgt_irq);
-
-			if (irq_state < 0)
-			{
-				printk("BGT IRQ GPIO read error: %d\n", irq_state);
-			}
-			else
-			{
-				printk("BGT IRQ GPIO is %s\n", irq_state ? "HIGH" : "LOW");
-			}
-
 			printk("Cannot get data from BGT - restarting frame generation\n");
-
 			xensiv_bgt60trxx_start_frame(&bgt60trxx_sensor, false);
 			k_msleep(10);
 			xensiv_bgt60trxx_start_frame(&bgt60trxx_sensor, true);
-
-			continue;
 		}
 	}
 }
@@ -496,8 +358,6 @@ static void connected(struct bt_conn *conn, uint8_t err) {
 	}
 
 	my_conn = bt_conn_ref(conn);
-
-	gpio_pin_set_dt(&led_ble_connection, 1);
 }
 
 static void disconnected(struct bt_conn *conn, uint8_t reason) {
@@ -509,11 +369,6 @@ static void disconnected(struct bt_conn *conn, uint8_t reason) {
     }
 
     push_mode_enabled = false;
-    reset_distance_filter();
-
-    xensiv_bgt60trxx_start_frame(&bgt60trxx_sensor, false);
-
-    gpio_pin_set_dt(&led_ble_connection, 0);
 }
 
 void on_le_param_updated(struct bt_conn *conn, uint16_t interval, uint16_t latency, uint16_t timeout)
@@ -561,35 +416,14 @@ static struct bt_conn_cb conn_callbacks = {
 
 int main(void)
 {
-	int ret;
-	
-	printk("BGT60TR13C demo with BLE v1.0 – 0.1 s frame\n");
+	printk("BGT60TR13C demo with BLE v1.1 – 0.1 s frame\n");
 
-	if (!gpio_is_ready_dt(&led_presence)) {
-		return 0;
-	}
-
-	ret = gpio_pin_configure_dt(&led_presence, GPIO_OUTPUT_INACTIVE);
-	if (ret < 0) {
-		return 0;
-	}
-
-	if (!gpio_is_ready_dt(&led_ble_connection)) {
-		return 0;
-	}
-
-	ret = gpio_pin_configure_dt(&led_ble_connection, GPIO_OUTPUT_INACTIVE);
-	if (ret < 0) {
-		return 0;
-	}
-
-	if(!spi_is_ready_dt(&bgt_dev))
+	// Check SPI (needed for BGT60TR13C communication)
+	if(!spi_is_ready_dt(&spi_bgt_dev))
 	{
 		printk("SPI is not ready.\n");
 		return 0;
 	}
-
-	printk("SPI is ready - let's go\n");
 
 	// Init GPIOs
 	if (!hal_gpio_bgt60tr13c_init(irq_handler))
@@ -598,29 +432,32 @@ int main(void)
 		return 0;
 	}
 
-	// Perform an hardware reset
-	xensiv_bgt60trxx_hard_reset(&bgt60trxx_sensor);
-
-	// BLE stuff
+	// Initialize BLE
 	int ble_result = bt_enable(bt_ready);
-    printk("bt_enable: %d \n", ble_result);
+    if (ble_result != 0)
+	{
+		printk("bt_enable error : %d \n", ble_result);
+		return 0;
+	}
 
 	ble_result = bt_conn_cb_register(&conn_callbacks);
-	printk("bt_conn_cb_register: %d \n", ble_result);
+	if (ble_result != 0)
+	{
+		printk("bt_conn_cb_register error : %d \n", ble_result);
+		return 0;
+	}
 
+	// Start advertising
 	k_work_init(&adv_work, adv_work_handler);
 	advertising_start();
 
-	printk("Try to init\n");
-
-	// Init BGT60TR sensor
-	int32_t retval = xensiv_bgt60trxx_init(&bgt60trxx_sensor, (void*) &bgt_dev, false);
+	// Init BGT60TR13C sensor
+	int32_t retval = xensiv_bgt60trxx_init(&bgt60trxx_sensor, (void*) &spi_bgt_dev, false);
 	if (retval != 0)
 	{
 		printk("xensiv_bgt60trxx_init error: %d \n", retval);
 		return 0;
 	}
-	printk("xensiv_bgt60trxx_init success\n");
 
 	xensiv_bgt60trxx_device_t device_type = xensiv_bgt60trxx_get_device(&bgt60trxx_sensor);
 	switch(device_type)
@@ -639,14 +476,13 @@ int main(void)
 			return 0;
 	}
 
-	printk("Init registers\n");
+	// Init configuration
 	retval = xensiv_bgt60trxx_config(&bgt60trxx_sensor, register_list, ARRAY_SIZE(register_list));
 	if (retval != 0)
 	{
 		printk("xensiv_bgt60trxx_config error: %d \n", retval);
 		return 0;
 	}
-	printk("xensiv_bgt60trxx_config success\n");
 
 	retval = xensiv_bgt60trxx_set_fifo_limit(&bgt60trxx_sensor, NUM_SAMPLES_PER_FRAME * 2);
 	if (retval != 0)
@@ -654,9 +490,8 @@ int main(void)
 		printk("xensiv_bgt60trxx_set_fifo_limit error: %d \n", retval);
 		return 0;
 	}
-	printk("xensiv_bgt60trxx_set_fifo_limit success\n");
 
-	printf("Wait before starting\n");
+	printk("Radar sensor initialized. Wait 1sec and start frame generation.\n");
 	k_msleep(1000);
 
 	// start frame generation (100 ms)
@@ -668,8 +503,8 @@ int main(void)
 	}
 	printk("xensiv_bgt60trxx_start_frame success\n");
 
-	k_thread_create(&task1_data, task1_stack_area, K_THREAD_STACK_SIZEOF(task1_stack_area),
-			task1, NULL, NULL, NULL, PRIORITY, 0, K_NO_WAIT);
+	k_thread_create(&radar_task_thread, radar_stack_area, K_THREAD_STACK_SIZEOF(radar_stack_area),
+			radar_task, NULL, NULL, NULL, PRIORITY, 0, K_NO_WAIT);
 
 	return 0;
 }

@@ -42,6 +42,8 @@ extern "C" {
  *
  * @param [in] antenna_count	Number of antennas
  *
+ * @param [in] antenna_mask		Mask used to specify which antenna should be computed
+ *
  * @param [in] num_samples_per_chirp	Number of ADC samples per chirp
  *
  * @param [in] num_chirps_per_frame		Number of chirps per frame
@@ -55,6 +57,7 @@ int range_fft_do(uint16_t* frame,
 		bool mean_removal,
 		const float32_t* win,
 		uint8_t antenna_count,
+		uint8_t antenna_mask,
 		uint16_t num_samples_per_chirp,
 		uint16_t num_chirps_per_frame);
 

@@ -10,6 +10,10 @@ This project enables to demonstrate how to use a BGT60TR13C radar sensor from In
 
 <img src="pictures/hardware.png" style="zoom:100%;" />
 
+<span style="color:red">
+Use this orientation (USB connectors facing top) to get correct angle estimation.
+</span>
+
 ## How to use this project
 
 You need Visual Studio Code with nRF Connect plug-in installed.
@@ -19,10 +23,12 @@ You need Visual Studio Code with nRF Connect plug-in installed.
 - Click on the nRF Connect plug-in icon in Visual Studio Code
 
 <img src="pictures/nrf_connect.png" style="zoom:100%;" />
+
 - Make sure you are using **SDK v3.3.0** and **Toolchain v3.3.0**.
 - Enter the needed information and click on "Generate and Build"
 
 <img src="pictures/build_configuration.png" style="zoom:100%;" />
+
 - Click on Flash
 - Open VCOM1 and you should see something in the Terminal
 
@@ -34,5 +40,12 @@ Make sure the parameters marked in red are correctly set:
 
 <img src="pictures/board_configuration.png" style="zoom:100%;" />
 
-## Some screenshots from the iOS App
+## Some screenshots from the iOS and Android App
 <img src="pictures/radar_values.jpg" style="zoom:100%;" />
+<img src="pictures/android_app.png" style="zoom:24%;" />
+
+## Legal Disclaimer
+
+The evaluation board including the software is for testing purposes only and, because it has limited functions and limited resilience, is not suitable for permanent use under real conditions. If the evaluation board is nevertheless used under real conditions, this is done at one’s responsibility; any liability of Rutronik is insofar excluded. 
+
+<img src="pictures/rutronik.png" style="zoom:50%;" />

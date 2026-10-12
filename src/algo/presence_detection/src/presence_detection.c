@@ -20,6 +20,9 @@
 
 #define M_PI (3.14159265358979323846f)
 
+// 5mm
+static const float LAMBDA_VAL = 0.0049;
+
 /**
  * @def DEBUG_AMPLITUDE
  * @brief If defined, plot the maximum amplitude and index
@@ -43,12 +46,6 @@
 static malloc_func_t internal_malloc = NULL;
 static free_func_t internal_free = NULL;
 
-/**
- * @var internal_listener
- * Function to be called when an event is detected
- */
-static presence_detection_listener_func_t internal_listener = NULL;
-
 static const uint8_t REQUIRED_ANTENNA_COUNT = 2;
 
 /**
@@ -63,6 +60,12 @@ static float* adc_samples = NULL;
  * Window used to be applied on the time signal before computing real FFT
  */
 static float* window = NULL;
+
+/**
+ * @var doppler_window
+ * Window used to be applied on the range FFT signal before computing doppler FFT
+ */
+static float* doppler_window = NULL;
 
 /**
  * @var range
@@ -91,11 +94,6 @@ void presence_detection_set_malloc_free(malloc_func_t malloc, free_func_t free)
 {
 	internal_malloc = malloc;
 	internal_free = free;
-}
-
-void presence_detection_set_listener(presence_detection_listener_func_t listener)
-{
-	internal_listener = listener;
 }
 
 int presence_detection_init(radar_configuration_t radar_configuration, presence_detection_param_t params)
@@ -147,6 +145,11 @@ int presence_detection_init(radar_configuration_t radar_configuration, presence_
 	if (window == NULL) return -8;
 	ifx_window_blackmanharris_f32(window, radar_configuration.samples_per_chirp);
 
+	// Generate doppler window (applied before computing doppler FFT)
+	doppler_window = (float*) internal_malloc(radar_configuration.chirps_per_frame * sizeof(float));
+	if (doppler_window == NULL) return -9;
+	ifx_window_blackmanharris_f32(doppler_window, radar_configuration.chirps_per_frame);
+
 	return 0;
 }
 
@@ -162,68 +165,59 @@ static float get_magnitude(cfloat32_t complex_value)
 	return magnitude;
 }
 
-static float get_max_magnitude(cfloat32_t* array, uint16_t len)
+/**
+ * @brief Given a complex value, compute the phase value
+ */
+static float get_phase(cfloat32_t complex_value)
+{
+	float32_t* value = (float32_t*)&complex_value;
+	float32_t real = value[0];
+	float32_t imag = value[1];
+
+	return atan2f(imag, real);
+}
+
+static void get_max_magnitude_phase_velocity(cfloat32_t* array, uint16_t len, float* mag_out, float* phase_out, uint16_t* velocity_out)
 {
 	float max = 0;
+	uint16_t max_index = 0;
 	for(uint16_t i = 0; i < len; ++i)
 	{
 		float mag = get_magnitude(array[i]);
-		if (mag > max) max = mag;
+		if (mag > max)
+		{
+			max = mag;
+			max_index = i;
+		}
 	}
-	return max;
+
+	*mag_out = max;
+	*phase_out = get_phase(array[max_index]);
+	*velocity_out = max_index;
 }
 
-/**
- * @brief Compute the angle using phase difference
- * This function uses the "range" array which contains FFT output per chirp
- */
-static float get_phase_difference_for_bin(uint16_t bin)
+static float f32abs(float a)
 {
-	// range[0] -> antenna 0, chirp 0, range index 0
-	// range[1] -> antenna 0, chirp 0, range index 1
-	// range[num_samples_per_chirp / 2] -> antenna 0, chirp 1, range index 0
-	// second antenna comes later on
-
-	const uint16_t fft_len = internal_params.samples_per_chirp / 2;
-	const uint16_t second_antenna_start_index = internal_params.chirps_per_frame * fft_len;
-
-	float angle_sum = 0;
-	for(uint16_t chirp_idx = 0; chirp_idx < internal_params.chirps_per_frame; ++chirp_idx)
-	{
-		uint16_t antenna0_index = chirp_idx * fft_len + bin;
-		uint16_t antenna1_index = second_antenna_start_index + antenna0_index;
-
-		float32_t* value0 = (float32_t*)&(range[antenna0_index]);
-		float32_t* value1 = (float32_t*)&(range[antenna1_index]);
-
-		float32_t real0 = value0[0];
-		float32_t imag0 = value0[1];
-		float phase0 = atan2f(imag0, real0);
-
-		float32_t real1 = value1[0];
-		float32_t imag1 = value1[1];
-		float phase1 = atan2f(imag1, real1);
-
-		float angle_diff = phase0 - phase1;
-		if (angle_diff > M_PI)
-		{
-			angle_diff -= (2 * M_PI);
-		}
-		else if (angle_diff < (-M_PI))
-		{
-			angle_diff += (2 * M_PI);
-		}
-
-#ifdef DEBUG_PHASE_CONTENT
-		printf("%1.1f\r\n", angle_diff);
-#endif
-
-		angle_sum += angle_diff;
-	}
-	return (angle_sum / (float) internal_params.chirps_per_frame);
+	if (a > 0) return a;
+	return -a;
 }
 
-void presence_detection_feed(uint16_t * frame_samples)
+static float get_angle_diff(float a1, float a2)
+{
+    float sign = -1;
+    if (a1 > a2)
+        sign = 1;
+
+    float angle = a1 - a2;
+    float k = -sign * M_PI * 2;
+
+    if (f32abs(k + angle) < f32abs(angle))
+    	return (k + angle);
+
+    return angle;
+}
+
+void presence_detection_feed(uint16_t * frame_samples, presence_detection_out_t* result)
 {
 	const uint16_t fft_len = internal_params.samples_per_chirp / 2;
 
@@ -234,6 +228,7 @@ void presence_detection_feed(uint16_t * frame_samples)
 			true,				// remove mean
 			window,				// window (Blackman Harris)
 			REQUIRED_ANTENNA_COUNT,
+			7, // Antenna mask -> all (0b111) even if we are only using 2 antennas
 			internal_params.samples_per_chirp,
 			internal_params.chirps_per_frame);
 
@@ -242,23 +237,32 @@ void presence_detection_feed(uint16_t * frame_samples)
 	// and extract maximum
 	float maximum_doppler = 0;
 	uint16_t max_bin_idx = 0;
+	float phase_rx1 = 0;
+	uint16_t velocity_rx1 = 0;
+
 	for(uint16_t bin_idx = internal_params.bin_start; bin_idx < internal_params.bin_end; ++bin_idx)
 	{
 		doppler_fft_bin_do(range,
 				doppler_out,		// Doppler FFT output (size is chirps_per_frame)
 				true,				// Remove mean (0 m/s speed)
-				NULL,				// Window
+				doppler_window,				// Window
 				bin_idx,			// Bin index
 				0, 					// Antenna index
 				internal_params.chirps_per_frame,
 				fft_len);
 
-		// Get maximum amplitude
-		float max_magnitude = get_max_magnitude(doppler_out, internal_params.chirps_per_frame);
+		// Get maximum amplitude (and phase for it)
+		float max_magnitude = 0;
+		float max_phase = 0;
+		uint16_t max_velocity = 0;
+
+		get_max_magnitude_phase_velocity(doppler_out, internal_params.chirps_per_frame, &max_magnitude, &max_phase, &max_velocity);
 		if (max_magnitude > maximum_doppler)
 		{
 			maximum_doppler = max_magnitude;
 			max_bin_idx = bin_idx;
+			phase_rx1 = max_phase;
+			velocity_rx1 = max_velocity;
 		}
 	}
 
@@ -266,24 +270,47 @@ void presence_detection_feed(uint16_t * frame_samples)
 	printf("%1.1f at index %2d\r\n", maximum_doppler, max_bin_idx);
 #endif
 
+	// Populate results
+	result->amplitude = maximum_doppler;
+
 	if (maximum_doppler > internal_params.threshold)
 	{
 		// Above threshold, compute the angle for the max magnitude bin
-		float angle = get_phase_difference_for_bin(max_bin_idx);
-
-		// Get angle of arrival
-		// Use approximation
-		// Teta = (Lambda * Delta Phase) / (2 * Pi * d)
-		// For BGT60TR13C, we have d = Lambda / 2
-		// Teta = Delta Phase / Pi
-		// To be accurate we should use asin()
-
-		angle = angle / M_PI;
-
-		if (internal_listener != NULL)
+		// in case we have more than one antenna
+		float angle = 0;
+		float distance_m = 0;
+		if (internal_params.antenna_count > 1)
 		{
-			internal_listener(maximum_doppler, max_bin_idx, angle);
+			// Need to compute doppler FFT (but only for range idx = max_bin_idx
+			// we then store the magnitude, the range and the angle difference
+			// then compute the phase difference and store it
+			doppler_fft_bin_do(range,
+					doppler_out,		// Doppler FFT output (size is chirps_per_frame)
+					true,				// Remove mean (0 m/s speed)
+					doppler_window,		// Window
+					max_bin_idx,		// Bin index -> Max of RX1
+					1, 					// Antenna index -> RX3
+					internal_params.chirps_per_frame,
+					fft_len);
+
+			float phase_rx3 = get_phase(doppler_out[velocity_rx1]);
+			float azimuth = get_angle_diff(phase_rx3, phase_rx1);
+
+			// Convert to real value
+			azimuth = sinhf((LAMBDA_VAL * azimuth) / (2 * M_PI * 0.0025f));
+			angle = azimuth;
 		}
+
+		// Compute distance in meters
+		distance_m = presence_detection_bin_to_meters(max_bin_idx);
+
+		result->range = distance_m;
+		result->azimuth = angle;
+	}
+	else 
+	{
+		result->range = 0;
+		result->azimuth = 0;
 	}
 }
 

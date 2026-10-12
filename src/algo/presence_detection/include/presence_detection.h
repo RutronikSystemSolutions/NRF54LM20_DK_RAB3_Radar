@@ -22,11 +22,6 @@ extern "C" {
 typedef void* (*malloc_func_t)(size_t size);
 typedef void (*free_func_t)(void* ptr);
 
-/**
- * @brief Listener function enabling to get notified when an event occured
- */
-typedef void (*presence_detection_listener_func_t)(float magnitude, float distance, float angle);
-
 typedef struct
 {
 	float threshold;		/**< Threshold used to detect a presence */
@@ -47,9 +42,15 @@ typedef struct
 	uint64_t end_freq;
 } radar_configuration_t;
 
-void presence_detection_set_malloc_free(malloc_func_t malloc, free_func_t free);
+typedef struct
+{
+	float amplitude;
+	float range;
+	float azimuth;
+	float elevation;
+} presence_detection_out_t;
 
-void presence_detection_set_listener(presence_detection_listener_func_t listener);
+void presence_detection_set_malloc_free(malloc_func_t malloc, free_func_t free);
 
 int presence_detection_init(radar_configuration_t radar_configuration, presence_detection_param_t params);
 
@@ -61,7 +62,7 @@ int presence_detection_init(radar_configuration_t radar_configuration, presence_
  * 								frame_samples[0] -> sample 0 of antenna 0
  * 								frame_samples[1] -> sample 0 of antenna 1
  */
-void presence_detection_feed(uint16_t * frame_samples);
+void presence_detection_feed(uint16_t * frame_samples, presence_detection_out_t* result);
 
 float presence_detection_bin_to_meters(uint16_t bin);
 
