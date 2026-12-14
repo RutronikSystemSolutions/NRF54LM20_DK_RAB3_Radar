@@ -103,3 +103,7 @@ void hal_gpio_bgt60tr13c_rst_pin_set_state(uint32_t state) {
 void hal_gpio_bgt60tr13c_nss_pin_set_state(uint32_t state) {
     gpio_pin_set_dt(&ChipSelect, (0 == state) ? 0 : 1);
 }
+
+void hal_gpio_bgt60tr13c_sen_pwr_pin_set_state(uint32_t state) {
+    gpio_pin_set_dt(&LdoEn, (0 == state) ? 0 : 1);
+}

@@ -46,6 +46,12 @@ void hal_gpio_bgt60tr13c_rst_pin_set_state(uint32_t state);
  */
 void hal_gpio_bgt60tr13c_nss_pin_set_state(uint32_t state);
 
+/**
+ * @brief Set LDO enable (SEN_PWR) pin output state.
+ * @param state 0 low, ~0 high
+ */
+void hal_gpio_bgt60tr13c_sen_pwr_pin_set_state(uint32_t state);
+
 #ifdef __cplusplus
 }
 #endif

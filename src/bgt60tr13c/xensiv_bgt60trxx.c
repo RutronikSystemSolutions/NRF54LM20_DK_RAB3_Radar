@@ -395,6 +395,13 @@ void xensiv_bgt60trxx_hard_reset(const xensiv_bgt60trxx_t* dev) {
     xensiv_bgt60trxx_platform_assert(dev != NULL);
     xensiv_bgt60trxx_platform_assert(dev->iface != NULL);
 
+    // LDO disable / enable
+    xensiv_bgt60trxx_platform_sensor_power_set(dev->iface, false);
+    xensiv_bgt60trxx_platform_delay(10U); // wait 10ms
+
+    xensiv_bgt60trxx_platform_sensor_power_set(dev->iface, true);
+    xensiv_bgt60trxx_platform_delay(10U); // wait 10ms
+
     xensiv_bgt60trxx_platform_rst_set(dev->iface, true);
     xensiv_bgt60trxx_platform_spi_cs_set(dev->iface, true);
 

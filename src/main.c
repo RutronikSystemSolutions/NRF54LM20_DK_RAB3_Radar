@@ -204,6 +204,54 @@ static void bgt60tr13c_extract_adc_values(const uint8_t* raw_readout, uint16_t* 
 	}
 }
 
+/**
+ * @brief Initialize the radar sensor (do not start frame generation yet)
+ */
+static int32_t radar_sensor_init()
+{
+	// Init performs a hard reset of the sensor
+	int32_t retval = xensiv_bgt60trxx_init(&bgt60trxx_sensor, (void*) &spi_bgt_dev, false);
+	if (retval != 0)
+	{
+		printk("xensiv_bgt60trxx_init error: %d \n", retval);
+		return -1;
+	}
+
+	xensiv_bgt60trxx_device_t device_type = xensiv_bgt60trxx_get_device(&bgt60trxx_sensor);
+	switch(device_type)
+	{
+		case XENSIV_DEVICE_BGT60UTR11:
+			printk("ERROR Device type is XENSIV_DEVICE_BGT60UTR11\n");
+			return -2;
+		case XENSIV_DEVICE_BGT60UTR13D:
+			printk("ERROR Device type is XENSIV_DEVICE_BGT60UTR13D\n");
+			return -2;
+		case XENSIV_DEVICE_BGT60TR13C:
+			printk("Device type is XENSIV_DEVICE_BGT60TR13C\n");
+			break;
+		case XENSIV_DEVICE_UNKNOWN:
+			printk("ERROR Device type is XENSIV_DEVICE_UNKNOWN\n");
+			return -2;
+	}
+
+	// Init configuration
+	retval = xensiv_bgt60trxx_config(&bgt60trxx_sensor, register_list, ARRAY_SIZE(register_list));
+	if (retval != 0)
+	{
+		printk("xensiv_bgt60trxx_config error: %d \n", retval);
+		return -3;
+	}
+
+	retval = xensiv_bgt60trxx_set_fifo_limit(&bgt60trxx_sensor, NUM_SAMPLES_PER_FRAME * 2);
+	if (retval != 0)
+	{
+		printk("xensiv_bgt60trxx_set_fifo_limit error: %d \n", retval);
+		return -4;
+	}
+
+	return 0;
+}
+
 void radar_task(void *a, void *b, void *c)
 {
 	presence_detection_param_t params = {};
@@ -239,27 +287,28 @@ void radar_task(void *a, void *b, void *c)
 
 	while(1)
 	{
+		bool error_occured = false;
 		if (k_sem_take(&irq_sem, K_MSEC(200)) == 0) 
 		{
 			int32_t retval = xensiv_bgt60trxx_get_fifo_data(&bgt60trxx_sensor, (uint16_t*)samples_array, NUM_SAMPLES_PER_FRAME);
 			if (retval != 0)
 			{
-				printk("xensiv_bgt60trxx_get_fifo_data error - restarting frame generation\n");
-				xensiv_bgt60trxx_start_frame(&bgt60trxx_sensor, false);
-				k_msleep(10);
-				xensiv_bgt60trxx_start_frame(&bgt60trxx_sensor, true);
+				printk("xensiv_bgt60trxx_get_fifo_data error (%d) - Re-init. \n", retval);
+				error_occured = true;
 			}
 			else
 			{
 				// Convert data
 				bgt60tr13c_extract_adc_values(samples_array, calculated_data, NUM_SAMPLES_PER_FRAME);
-
+				
 				// Feed algorithm
 				presence_detection_out_t results;
 				presence_detection_feed(calculated_data, &results);
 
 				// Generate
 				uint32_t timestamp = k_uptime_get_32();
+
+				printk("%d - %d \r\n", timestamp, (int)(results.amplitude * 100));
 				
 				// Output values of the algorithm (macro / micro motion)
     			notify_radar_presence(timestamp,
@@ -309,12 +358,32 @@ void radar_task(void *a, void *b, void *c)
 		}
 		else
 		{
-			printk("Cannot get data from BGT - restarting frame generation\n");
-			xensiv_bgt60trxx_start_frame(&bgt60trxx_sensor, false);
-			k_msleep(10);
-			xensiv_bgt60trxx_start_frame(&bgt60trxx_sensor, true);
+			printf("Timeout\n");
+			error_occured = true;
 		}
-	}
+
+		if (error_occured)
+		{
+			for(;;)
+			{
+				int32_t retval = radar_sensor_init();
+				if (retval != 0)
+				{
+					printk("radar_sensor_init error: %d - wait 1 second and retry\n", retval);
+					k_msleep(1000);
+					continue;
+				}
+
+				printk("Okay! Start frame\n");
+
+				xensiv_bgt60trxx_start_frame(&bgt60trxx_sensor, true);
+				k_sem_reset(&irq_sem);
+
+				break;
+			}
+		}
+
+	} // end while(1)
 }
 
 // BT initialization handler

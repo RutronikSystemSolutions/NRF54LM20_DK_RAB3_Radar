@@ -52,6 +52,14 @@ extern "C" {
 void xensiv_bgt60trxx_platform_rst_set(const void* iface, bool val);
 
 /**
+ * @brief Platform-specific function that sets the output value of the LDO enable pin.
+ *
+ * @param[in] iface Platform SPI interface object
+ * @param[in] val The value to be set (high = true, low = false)
+ */
+void xensiv_bgt60trxx_platform_sensor_power_set(const void* iface, bool val);
+
+/**
  * @brief Platform-specific function that that sets the output value of the SPI CS pin.
  *
  * @param[in] iface Platform SPI interface object

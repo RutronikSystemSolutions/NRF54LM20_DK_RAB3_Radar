@@ -1,0 +1,72 @@
+// To get started, press Ctrl+Space to bring up the completion menu and view the available nodes.
+
+// You can also use the buttons in the sidebar to perform actions on nodes.
+// Actions currently available include:
+
+// * Enabling / disabling the node
+// * Adding the bus to a bus
+// * Removing the node
+// * Connecting ADC channels
+
+// For more help, browse the DeviceTree documentation at https://docs.zephyrproject.org/latest/guides/dts/index.html
+// You can also visit the nRF DeviceTree extension documentation at https://docs.nordicsemi.com/bundle/nrf-connect-vscode/page/guides/ncs_configure_app.html#devicetree-support-in-the-extension
+
+/ {
+	zephyr,user {
+		bgt_cs-gpios = <&gpio2 5 0>;
+		bgt_sen_pwr-gpios = <&gpio2 9 0>;
+		bgt_mod_rst-gpios = <&gpio2 8 0>;
+		bgt_mod_pwr-gpios = <&gpio2 7 0>;
+		bgt_sen_rst-gpios = <&gpio2 6 0>;
+		bgt_irq-gpios = <&gpio1 12 0>;
+	};
+};
+
+&spi00 {
+	status = "okay";
+	pinctrl-0 = <&spi00_default>;
+	pinctrl-1 = <&spi00_sleep>;
+	pinctrl-names = "default", "sleep";
+
+	bgt: bgt@0 {
+		compatible = "vnd,spi-device";
+		reg = <0>;
+		spi-max-frequency = <4000000>;
+
+		spi-cs-setup-delay-ns = <0>;
+		spi-cs-hold-delay-ns = <0>;
+};
+
+	/delete-property/ cs-gpios;
+};
+
+&gpio2 {
+	status = "okay";
+};
+
+&mx25r64 {
+	status = "disabled";
+};
+
+&uart20 {
+	status = "okay";
+};
+
+// UART21 and SPI21 share the same peripheral block
+&spi21 {
+	status = "disabled";
+};
+
+
+// UART21 and SPI21 share the same peripheral block
+&spi21 {
+	status = "disabled";
+};
+
+&i2c20 {
+	status = "disabled";
+};
+
+&pinctrl {
+
+};

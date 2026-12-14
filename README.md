@@ -8,6 +8,9 @@ This project enables to demonstrate how to use a BGT60TR13C radar sensor from In
 - [RAB3-Radar](https://www.rutronik24.fr/produit/rutronik/rab3radar/23169671.html)
 - RAB_nRF54 Adapter board
 
+This example is also available for nRF54L15-DK. See this [page](README_nrf54l15dk.md)
+
+
 <img src="pictures/hardware.png" style="zoom:100%;" />
 
 <span style="color:red">

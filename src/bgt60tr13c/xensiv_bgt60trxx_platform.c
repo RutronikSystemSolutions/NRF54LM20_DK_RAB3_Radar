@@ -23,6 +23,11 @@ void xensiv_bgt60trxx_platform_rst_set(const void* iface, bool val) {
     hal_gpio_bgt60tr13c_rst_pin_set_state(val ? 1 : 0);
 }
 
+void xensiv_bgt60trxx_platform_sensor_power_set(const void* iface, bool val) {
+    (void)iface;
+    hal_gpio_bgt60tr13c_sen_pwr_pin_set_state(val ? 1 : 0);
+}
+
 void xensiv_bgt60trxx_platform_spi_cs_set(const void* iface, bool val) {
     (void)iface;
     hal_gpio_bgt60tr13c_nss_pin_set_state(val ? 1 : 0);
